@@ -469,7 +469,14 @@ async fn not_ported(req: Request) -> Response {
 
 pub(crate) fn local_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
+        IpAddr::V4(v) => {
+            v.is_loopback()
+                || v.is_private()
+                || v.is_link_local()
+                // Tailscale CGNAT 100.64.0.0/10: the panel stays reachable from the tailnet
+                // even with "Только из домашней сети" enabled.
+                || (v.octets()[0] == 100 && (64..128).contains(&v.octets()[1]))
+        }
         IpAddr::V6(v) => {
             if let Some(v4) = v.to_ipv4_mapped() {
                 return local_ip(IpAddr::V4(v4));
@@ -1006,6 +1013,16 @@ pub fn empty(code: StatusCode) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_ip_allows_tailnet_cgnat_but_not_public_addresses() {
+        assert!(local_ip("100.102.191.100".parse().unwrap()));
+        assert!(local_ip("100.64.0.1".parse().unwrap()));
+        assert!(!local_ip("100.128.0.1".parse().unwrap()));
+        assert!(!local_ip("8.8.8.8".parse().unwrap()));
+        assert!(local_ip("192.168.31.83".parse().unwrap()));
+        assert!(local_ip("fd7a:115c:a1e0::1".parse().unwrap()));
+    }
 
     #[tokio::test]
     async fn bind_listener_waits_for_an_address_that_is_not_up_yet() {
