@@ -235,6 +235,49 @@ fn main() {
         }
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("set-password") {
+        // Смена пароля панели без HTTP: работает и с tailnet, и после 30-минутного окна setup.
+        let Some(dir) = std::env::args().nth(2) else {
+            eprintln!("usage: jarvisd set-password <data_dir>");
+            std::process::exit(2);
+        };
+        let mut line = String::new();
+        if let Err(e) = std::io::stdin().read_line(&mut line) {
+            eprintln!("пароль: {e}");
+            std::process::exit(1);
+        }
+        let password = line.trim_end_matches(|c| c == '\r' || c == '\n');
+        if password.chars().count() < 6 {
+            eprintln!("пароль — минимум 6 символов");
+            std::process::exit(2);
+        }
+        let hash = match bcrypt::hash(password, 10) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("пароль: {e}");
+                std::process::exit(1);
+            }
+        };
+        let data_dir = std::path::Path::new(&dir);
+        let store = match settings::Store::open(data_dir.join("settings.json")) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("настройки: {e}");
+                std::process::exit(1);
+            }
+        };
+        let saved = store.update(|s| {
+            s.password_hash = hash;
+            s.session_key = settings::rand_hex(32);
+            Ok::<(), std::io::Error>(())
+        });
+        if let Err(e) = saved {
+            eprintln!("настройки: {e}");
+            std::process::exit(1);
+        }
+        println!("пароль панели установлен");
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("secrets-open") {
         // Установщик ставит другую версию: ядра до 0.11.9 зашифрованных ключей не поймут.
         let result = match std::env::args().nth(2) {
